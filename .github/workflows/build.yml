@@ -1,10 +1,14 @@
 name: Build companion test package
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows:
+    timeout-minutes: 20
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,9 +31,11 @@ jobs:
         shell: pwsh
         run: python Tests/access_e2e.py
       - name: Build explicitly unsigned test artifact
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: ./Build-Release.ps1 -AllowUnsignedTest
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: ForeverSocialCompanion-UNSIGNED-TEST-win-x64
           path: dist/ForeverSocialCompanion-*-UNSIGNED-TEST-win-x64.zip
