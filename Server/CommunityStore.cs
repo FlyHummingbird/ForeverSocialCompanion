@@ -47,6 +47,26 @@ public sealed class CommunityStore : IDisposable
         if(token.Length!=64 || !token.All(char.IsAsciiHexDigit))return null;
         lock(gate)return state.Accounts.GetValueOrDefault(Hash(token));
     }
+    private static bool Current(StoredRecord row,long now)
+    {
+        var field=row.Wire.Kind is "posts" or "comments" or "listings" ? "created" : "updated";
+        return Protocol.Stamp(row.Wire.Record,field)>=now-30L*86400;
+    }
+    private static int RemoveExpired(Dictionary<string,StoredRecord> records,long now)
+    {
+        var keys=records.Where(pair=>!Current(pair.Value,now)).Select(pair=>pair.Key).ToArray();
+        foreach(var key in keys)records.Remove(key);
+        return keys.Length;
+    }
+    public int Prune(long now)
+    {
+        lock(gate){
+            var next=new Dictionary<string,StoredRecord>(state.Records);
+            var count=RemoveExpired(next,now);
+            if(count>0)Save(state with{Records=next});
+            return count;
+        }
+    }
     public int Upload(Account account,List<WireRecord> records,long now)
     {
         if(records.Count>96)throw new InvalidDataException("Batch limit");
@@ -56,6 +76,7 @@ public sealed class CommunityStore : IDisposable
         lock(gate){
             if(!state.Accounts.Values.Any(a=>a.Id==account.Id))throw new UnauthorizedAccessException();
             var next=new Dictionary<string,StoredRecord>(state.Records);var accepted=0;
+            RemoveExpired(next,now); // Reclaim capacity before enforcing limits.
             foreach(var row in clean){
                 var key=account.Client+":"+Protocol.Key(row);var old=next.GetValueOrDefault(key);
                 if(old!=null && old.Owner!=account.Id)throw new UnauthorizedAccessException();
@@ -68,7 +89,7 @@ public sealed class CommunityStore : IDisposable
                 if(next.Count>=10000 && old==null)throw new InvalidDataException("Community record limit");
                 next[key]=new StoredRecord(account.Client,account.Id,row,account.Community);accepted++;
             }
-            foreach(var key in next.Where(p=>(p.Value.Wire.Kind is "posts" or "comments" or "listings" ? Protocol.Stamp(p.Value.Wire.Record,"created") : Protocol.Stamp(p.Value.Wire.Record,"updated"))<now-30*86400).Select(p=>p.Key).ToList())next.Remove(key);
+            RemoveExpired(next,now);
             if(accepted>0 || next.Count!=state.Records.Count)Save(state with{Records=next});return accepted;
         }
     }
@@ -76,13 +97,13 @@ public sealed class CommunityStore : IDisposable
     {
         lock(gate){
             if(!state.Accounts.Values.Any(a=>a.Id==account.Id))throw new UnauthorizedAccessException();
-            var records=state.Records.Values.Where(r=>r.Client==account.Client && (account.Client!="forever" || r.Community==account.Community) && (r.Wire.Kind is "posts" or "comments" or "listings" ? Protocol.Stamp(r.Wire.Record,"created") : Protocol.Stamp(r.Wire.Record,"updated"))>=now-30*86400)
+            var records=state.Records.Values.Where(r=>r.Client==account.Client && (account.Client!="forever" || r.Community==account.Community) && Current(r,now))
                 .OrderBy(r=>Array.IndexOf(Protocol.Kinds,r.Wire.Kind)).ThenByDescending(r=>Protocol.Stamp(r.Wire.Record,"updated"))
                 .GroupBy(r=>r.Wire.Kind).SelectMany(g=>g.Take(g.Key=="profiles"?300:g.Key=="posts"?300:150)).Select(r=>r.Wire).Take(1500).ToList();
             var posts=records.Where(r=>r.Kind=="posts" && !r.Record.GetProperty("deleted").GetBoolean()).Select(r=>Protocol.Field(r.Record,"id")).ToHashSet();
             records.RemoveAll(r=>r.Kind is "comments" or "likes" && !posts.Contains(Protocol.Field(r.Record,"post")));
             var published=state.Records.Values.Where(r=>r.Owner==account.Id && r.Wire.Kind=="posts"
-                && Protocol.Stamp(r.Wire.Record,"created")>=now-30*86400)
+                && Current(r,now))
                 .OrderByDescending(r=>Protocol.Stamp(r.Wire.Record,"updated")).ThenBy(r=>Protocol.Key(r.Wire),StringComparer.Ordinal)
                 .Take(500).Select(r=>r.Wire).ToList();
             return new Snapshot(1,now,records,0,published);
