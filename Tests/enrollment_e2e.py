@@ -104,7 +104,20 @@ try:
     receipt = request('/v1/snapshot', token=token)[1]['published']
     check('stale uploads cannot fabricate publication acknowledgement', receipt[0]['record']['version'] == 2 and receipt[0]['record']['text'] == 'Receipt version two')
     stop()
+    # Simulate a long idle period in the isolated fixture, without another upload.
+    database = WORK / 'data' / 'community.json'
+    fixture = json.loads(database.read_text(encoding='utf-8'))
+    assert len(fixture['records']) == 1
+    row = next(iter(fixture['records'].values()))
+    row['wire']['record']['created'] = now - 31 * 86400
+    database.write_text(json.dumps(fixture), encoding='utf-8')
     start()
+    for _ in range(50):
+        if not json.loads(database.read_text(encoding='utf-8'))['records']:
+            break
+        time.sleep(0.1)
+    check('startup removes idle expired posts from disk without any uploads',
+          not json.loads(database.read_text(encoding='utf-8'))['records'])
     check('unchanged format-1 database preserves pre-restart credentials', request('/v1/snapshot', token=token)[0] == 200)
     for _ in range(20):
         assert request('/v1/enroll', {**valid, 'enabled': False})[0] == 400
@@ -116,7 +129,7 @@ try:
 finally:
     stop()
     log.close()
-    report = {'generatedAtUTC': datetime.now(timezone.utc).isoformat(), 'total': 15,
+    report = {'generatedAtUTC': datetime.now(timezone.utc).isoformat(), 'total': 16,
               'passed': len(checks), 'checks': checks, 'realPlayerRecordsUploaded': False,
               'sourceSHA256': {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                   for p in ROOT.rglob('*') if p.suffix in ('.cs', '.csproj', '.py')

@@ -19,7 +19,7 @@ def table(value):
     if isinstance(value,(int,float)):return str(int(value))
     return '{'+','.join('['+table(k)+']='+table(v) for k,v in value.items())+'}'
 def vm(client,locale,name):
-    lua=LuaRuntime(unpack_returned_tuples=True);g=lua.globals();g.TEST_CLIENT=client;g.TEST_INTERFACE=16001 if client=='forever' else 120105
+    lua=LuaRuntime(unpack_returned_tuples=True);g=lua.globals();g.TEST_CLIENT=client;g.TEST_INTERFACE=int((ADDON/('ForeverSocial_Camelot.toc' if client=='forever' else 'ForeverSocial_Mainline.toc')).read_text(encoding='utf-8-sig').split('## Interface:')[1].splitlines()[0])
     lua.execute((ADDON/'Tests/mock_wow.lua').read_text(encoding='utf-8'));g.MOCK.locale=locale;g.MOCK.now=int(time.time())
     lua.execute('function UnitFullName(unit) if unit=="player" then return "'+name+'", "TestRealm" end end')
     lua.execute('function GetUnitName(unit) if unit=="player" then return "'+name+'" end end; UnitName=UnitFullName')

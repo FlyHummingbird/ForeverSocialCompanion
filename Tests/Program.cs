@@ -61,6 +61,26 @@ Check("server binds tokens and authors and persists across restart",()=>{
     using(var store=new CommunityStore(Path.Combine(temp,"database"))){credential=store.Enroll("retail","Beren-TestRealm");var account=store.Authenticate(credential.Token)!;Assert(account.Actor=="Beren-TestRealm");Assert(store.Authenticate(new string('0',64))==null);Assert(store.Upload(account,[Post()],now)==1);Assert(store.Upload(account,[Post()],now)==0);Reject(()=>store.Upload(account,[Post("Mira-TestRealm")],now));Reject(()=>store.Enroll("retail","Beren-TestRealm"));}
     using(var store=new CommunityStore(Path.Combine(temp,"database"))){var account=store.Authenticate(credential.Token)!;Assert(store.Snapshot(account,now).Records.Count==1);Assert(store.Upload(account,[Post(version:2,deleted:true)],now)==1);Assert(store.Upload(account,[Post(version:3)],now)==0);store.Delete(account);Assert(store.Authenticate(credential.Token)==null);}
 });
+Check("idle retention preserves boundary, credentials and recent posts across restart",()=>{
+    var folder=Path.Combine(temp,"idle");
+    var cutoff=now-60+30L*86400;
+    Credential a,b;
+    using(var store=new CommunityStore(folder)){
+        a=store.Enroll("forever","Beren-TestRealm");
+        b=store.Enroll("forever","Mira-TestRealm");
+        store.Upload(store.Authenticate(a.Token)!,[Post()],now);
+        Assert(store.Prune(cutoff)==0);
+        now+=3600;
+        try{store.Upload(store.Authenticate(b.Token)!,[Post("Mira-TestRealm")],now);}
+        finally{now-=3600;}
+        Assert(store.Prune(cutoff+1)==1);
+    }
+    using var reopened=new CommunityStore(folder);
+    Assert(reopened.Authenticate(b.Token)!=null);
+    var snapshot=reopened.Snapshot(reopened.Authenticate(a.Token)!,now);
+    Assert(snapshot.Records.Count==1 && Protocol.Field(snapshot.Records[0].Record,"author")=="Mira-TestRealm");
+    Assert(reopened.Prune(cutoff+1)==0);
+});
 Check("batch is atomic when any author is invalid",()=>{using var store=new CommunityStore(Path.Combine(temp,"atomic"));var account=store.Authenticate(store.Enroll("retail","Beren-TestRealm").Token)!;Reject(()=>store.Upload(account,[Post(),Post("Mira-TestRealm")],now));Assert(store.Snapshot(account,now).Records.Count==0);});
 Check("retail and forever data are scoped separately",()=>{using var store=new CommunityStore(Path.Combine(temp,"scope"));var a=store.Authenticate(store.Enroll("retail","Beren-TestRealm").Token)!;var b=store.Authenticate(store.Enroll("forever","Beren-TestRealm").Token)!;store.Upload(a,[Post()],now);Assert(store.Snapshot(b,now).Records.Count==0);});
 Check("Forever snapshots never include unsupported other communities",()=>{using var store=new CommunityStore(Path.Combine(temp,"communities"));var a=store.Authenticate(store.Enroll("forever","Beren-TestRealm","TestRealm").Token)!;var b=store.Authenticate(store.Enroll("forever","Mira-OtherRealm","OtherRealm").Token)!;store.Upload(a,[Post()],now);Assert(store.Snapshot(b,now).Records.Count==0);Reject(()=>store.Enroll("forever","Rika-TestRealm","OtherRealm"));});
